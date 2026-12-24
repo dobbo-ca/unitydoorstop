@@ -1,9 +1,15 @@
 name: Build
 
-on: [push, pull_request]
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: PR head to test (set by pr.yml)
+        type: string
+        required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
@@ -12,6 +18,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - name: Configure paths
         run: |
           New-Item -ItemType Directory -Force -Path ./artifacts/release/x64
@@ -61,11 +70,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - name: Configure paths
         run: |
           bash -c "mkdir -p artifacts/{verbose,release,debug}/{x86,x64}"
       - name: Install dependencies
         run: apt-get update && apt-get install -y git build-essential libreadline-dev ccache gcc-multilib g++-multilib clang curl
+      - name: Restore xmake
+        id: xmake
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/xmake
+          key: xmake-build-linux-${{ hashFiles('build.sh') }}
       - name: Build Release
         run: |
           ./build.sh
@@ -114,6 +132,12 @@ jobs:
           name: doorstop_linux_debug
           path: artifacts/debug
           include-hidden-files: true
+      - name: Save xmake
+        if: github.event_name == 'push' && steps.xmake.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/xmake
+          key: xmake-build-linux-${{ hashFiles('build.sh') }}
 
   build-macos:
     runs-on: macos-latest
@@ -121,9 +145,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - name: Configure paths
         run: |
           mkdir -p artifacts/{verbose,release,debug}/universal
+      - name: Restore xmake
+        id: xmake
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/xmake
+          key: xmake-build-macos-${{ hashFiles('build.sh') }}
       - name: Build Release
         run: |
           ./build.sh
@@ -163,39 +196,9 @@ jobs:
           name: doorstop_macos_debug
           path: artifacts/debug
           include-hidden-files: true
-
-  collect:
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/master'
-    needs:
-      - build-windows
-      - build-linux
-      - build-macos
-
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Save xmake
+        if: github.event_name == 'push' && steps.xmake.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: artifacts
-      - name: Grab version
-        run: |
-          VERSION=$(cat artifacts/doorstop_win_release/x86/.doorstop_version)
-          echo "doorstop_version=$VERSION" >> $GITHUB_ENV
-      - name: Create zips
-        run: |
-          mkdir dist
-          cd artifacts
-          zip -r ../dist/doorstop_all_${{ env.doorstop_version }}.zip *
-          for dir in *
-          do
-            (cd ${dir}; zip -r ../../dist/${dir}_${{ env.doorstop_version }}.zip *)
-          done
-      - name: Create release
-        # TODO: find a replacement for this action
-        uses: marvinpinto/action-automatic-releases@d68defdd11f9dcc7f52f35c1b7c236ee7513bcc1 # latest
-        with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          automatic_release_tag: "ci"
-          prerelease: true
-          title: "CI build"
-          files: dist/*.zip
+          path: tools/xmake
+          key: xmake-build-macos-${{ hashFiles('build.sh') }}
