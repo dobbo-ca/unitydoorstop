@@ -1,0 +1,49 @@
+name: release
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**.md', 'LICENSE']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-be.yml
+    with:
+      ref: ${{ github.sha }}
+
+  collect:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: artifacts
+      - name: Grab version
+        run: |
+          VERSION=$(cat artifacts/doorstop_win_release/x86/.doorstop_version)
+          echo "doorstop_version=$VERSION" >> $GITHUB_ENV
+      - name: Create zips
+        run: |
+          mkdir dist
+          cd artifacts
+          zip -r ../dist/doorstop_all_${{ env.doorstop_version }}.zip *
+          for dir in *
+          do
+            (cd ${dir}; zip -r ../../dist/${dir}_${{ env.doorstop_version }}.zip *)
+          done
+      - name: Create release
+        # TODO: find a replacement for this action
+        uses: marvinpinto/action-automatic-releases@d68defdd11f9dcc7f52f35c1b7c236ee7513bcc1 # latest
+        with:
+          repo_token: "${{ secrets.GITHUB_TOKEN }}"
+          automatic_release_tag: "ci"
+          prerelease: true
+          title: "CI build"
+          files: dist/*.zip
